@@ -1,0 +1,162 @@
+# configs/config.yaml
+# SafeGuard AI — Master Configuration
+
+project:
+  name: "SafeGuard_AI"
+  version: "1.0.0"
+  seed: 42
+  device: "cuda"          # cuda | cpu | mps
+
+# ─── Paths ────────────────────────────────────────────────
+paths:
+  data_root: "data"
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  splits_dir: "data/splits"
+  log_dir: "logs/training"
+  checkpoint_dir: "checkpoints"
+
+# ─── Dataset ──────────────────────────────────────────────
+datasets:
+  celeb_df:
+    enabled: true
+    path: "data/raw/celeb_df"
+    weight: 1.0
+  faceforensics:
+    enabled: true
+    path: "data/raw/faceforensics"
+    weight: 1.0
+    compression: ["c0", "c23", "c40"]
+    methods: ["Deepfakes", "Face2Face", "FaceSwap", "NeuralTextures"]
+  dfdc:
+    enabled: true
+    path: "data/raw/dfdc"
+    weight: 1.5
+  ps_battles:
+    enabled: true
+    path: "data/raw/ps_battles"
+    weight: 0.8
+  genimage:
+    enabled: true
+    path: "data/raw/genimage"
+    weight: 1.0
+
+# ─── Preprocessing ────────────────────────────────────────
+preprocessing:
+  image_size: 224          # Final size for all input branches
+  face_detection: true
+  face_margin: 0.3         # Padding around face crop
+  ela:
+    quality: 92            # JPEG re-encode quality
+    scale: 15              # Amplification scale
+    shift_max: 20
+  srm:
+    num_filters: 30        # SRM filter bank size
+
+# ─── Augmentation ─────────────────────────────────────────
+augmentation:
+  train:
+    horizontal_flip: 0.5
+    rotation_limit: 15
+    brightness_contrast: 0.3
+    hue_saturation: 0.2
+    gaussian_noise: 0.2
+    jpeg_compression:
+      min_quality: 70
+      max_quality: 100
+      p: 0.3
+    cutout:
+      num_holes: 8
+      max_h_size: 32
+      max_w_size: 32
+      p: 0.3
+  val:
+    # Only resize + normalize, không augment
+    enabled: false
+
+# ─── Model Architecture ───────────────────────────────────
+model:
+  name: "SafeGuardFusionModel"
+
+  efficientnet_rgb:
+    backbone: "efficientnet_b2"
+    pretrained: true
+    freeze_layers: 0         # 0 = train all
+    feature_dim: 256
+
+  efficientnet_ela:
+    backbone: "efficientnet_b2"
+    pretrained: true
+    freeze_layers: 0
+    feature_dim: 256
+
+  swin:
+    backbone: "swin_tiny_patch4_window7_224"
+    pretrained: true
+    freeze_layers: 0
+    feature_dim: 256
+
+  srm_cnn:
+    num_srm_filters: 30
+    channels: [32, 64, 128, 256]
+    feature_dim: 256
+
+  fusion:
+    method: "attention"      # concat | attention | bilinear
+    hidden_dim: 512
+    dropout: 0.4
+    num_classes: 2           # real / fake
+
+# ─── Training ─────────────────────────────────────────────
+training:
+  epochs: 50
+  batch_size: 32
+  num_workers: 8
+  pin_memory: true
+  gradient_clip: 1.0
+  early_stopping_patience: 10
+  save_top_k: 3             # Save top k checkpoints by val AUC
+
+  optimizer:
+    name: "AdamW"
+    lr: 1e-4
+    weight_decay: 1e-4
+    betas: [0.9, 0.999]
+
+  scheduler:
+    name: "CosineAnnealingWarmRestarts"
+    T_0: 10
+    T_mult: 2
+    eta_min: 1e-6
+
+  loss:
+    name: "FocalLoss"
+    alpha: 0.25
+    gamma: 2.0
+    label_smoothing: 0.1
+
+  mixup:
+    enabled: true
+    alpha: 0.4
+
+  class_weights:
+    auto_compute: true       # Compute class distribution
+
+# ─── Evaluation ───────────────────────────────────────────
+evaluation:
+  metrics: ["accuracy", "auc_roc", "f1", "precision", "recall", "ap"]
+  threshold: 0.5
+  tta:                       # Test-Time Augmentation
+    enabled: true
+    num_augments: 5
+
+# ─── Logging ──────────────────────────────────────────────
+logging:
+  level: "INFO"
+  log_interval: 10           # Log each N batch
+  save_format: "json"
+  tensorboard: true
+  wandb:
+    enabled: false
+    project: "safeguard-ai"
+    entity: "your_entity"

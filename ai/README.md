@@ -1,280 +1,487 @@
-# SafeGradual - AI-Powered Image Authentication System
+# SafeGuard AI — Image Authentication & Deepfake Detection
 
-A comprehensive deep learning project that uses AI models to authenticate images, determining whether images are real or fake. The system consists of a training pipeline in PyTorch and a FastAPI backend for serving predictions.
+A production-grade deep learning system for detecting deepfake and manipulated images using a **4-branch multi-modal fusion architecture**. The system combines forensic image analysis, frequency-domain features, and vision transformers to achieve state-of-the-art detection performance.
 
 ---
 
 ## Table of Contents
 
 1. [Project Overview](#project-overview)
-2. [Project Structure](#project-structure)
-3. [AI Module Documentation](#ai-module-documentation)
-4. [FastAPI Module Documentation](#fastapi-module-documentation)
-5. [System Architecture](#system-architecture)
-6. [Prerequisites](#prerequisites)
-7. [Installation Guide](#installation-guide)
-8. [Getting Started](#getting-started)
-9. [Usage Instructions](#usage-instructions)
-10. [Deployment](#deployment)
-11. [Contributing](#contributing)
-12. [License](#license)
+2. [Model Architecture](#model-architecture)
+3. [Project Structure](#project-structure)
+4. [AI Module Documentation](#ai-module-documentation)
+5. [FastAPI Module Documentation](#fastapi-module-documentation)
+6. [System Architecture](#system-architecture)
+7. [Prerequisites](#prerequisites)
+8. [Installation Guide](#installation-guide)
+9. [Getting Started](#getting-started)
+10. [Usage Instructions](#usage-instructions)
+11. [Deployment](#deployment)
+12. [Troubleshooting](#troubleshooting)
+13. [Contributing](#contributing)
+14. [License](#license)
 
 ---
 
 ## Project Overview
 
-SafeGradual is an end-to-end solution for image authentication using deep learning. The project includes:
-
-- **AI Module**: Responsible for training, preprocessing, and evaluating deep learning models (EfficientNet-B2 or custom architectures)
-- **FastAPI Module**: Serves the trained model via a REST API for real-time image authentication
-- **Docker Support**: Containerized deployment for easy integration into cloud platforms
+SafeGuard AI is an end-to-end solution for image authentication, targeting **deepfake detection**, **photoshop forgery**, and **AI-generated image identification**. The system processes each image through four specialized neural network branches, then fuses their outputs using cross-branch attention to produce a final real/fake verdict.
 
 ### Key Features
 
-- Data preprocessing, augmentation, and splitting pipelines
-- Flexible model architecture (EfficientNet-B2 compatible)
-- Comprehensive training, evaluation, and logging systems
-- REST API for image authentication
-- Docker containerization for deployment
-- Configuration-driven approach for easy customization
+- **4-Branch Fusion Model**: EfficientNet-B2 (RGB) + EfficientNet-B2 (ELA) + Swin Transformer-Tiny + SRM-Noise CNN
+- **Cross-Branch Attention Fusion**: Learnable inter-branch attention instead of simple concatenation
+- **5-Dataset Support**: Celeb-DF, FaceForensics++, DFDC, PS-Battles, GenImage
+- **Forensic Analysis**: Error Level Analysis (ELA) + SRM noise residual extraction
+- **Production Training**: Mixed-precision (AMP), gradient accumulation, MixUp, early stopping
+- **Structured JSON Logging**: Per-epoch metrics saved as JSON for easy visualization
+- **REST API**: FastAPI backend for real-time inference with TTA support
+- **Docker Support**: Containerized deployment for cloud platforms
+
+---
+
+## Model Architecture
+
+The core model combines four independent branches, each extracting a different type of evidence from the input image.
+
+```
+Input Image
+     │
+     ├──────────────────────────────────────────────────────┐
+     │                                                      │
+     ▼                                                      ▼
+[ELA Preprocessing]                               [SRM Filter Bank]
+(JPEG re-encoding diff)                           (30 forensic filters)
+     │                                                      │
+     ▼                                                      ▼
+┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────────┐
+│  EfficientNet-B2    │   │  EfficientNet-B2    │   │  Swin Transformer   │   │   SRM-Noise CNN     │
+│  (RGB Image)        │   │  (ELA Image)        │   │  Tiny               │   │   (30-ch Forensic)  │
+│                     │   │                     │   │                     │   │                     │
+│  Local texture &    │   │  JPEG compression   │   │  Global patterns &  │   │  Statistical noise  │
+│  content features   │   │  artifact features  │   │  long-range deps    │   │  residual features  │
+└────────┬────────────┘   └────────┬────────────┘   └────────┬────────────┘   └────────┬────────────┘
+         │  (B, 256)               │  (B, 256)               │  (B, 256)               │  (B, 256)
+         └────────────────────────┴─────────────────────────┴─────────────────────────┘
+                                                   │
+                                                   ▼
+                                   ┌───────────────────────────────┐
+                                   │  Cross-Branch Attention Fusion │
+                                   │  Multi-head Self-Attention     │
+                                   │  Learnable branch weights      │
+                                   │  (4 × 256) → (B, 512)         │
+                                   └───────────────┬───────────────┘
+                                                   │
+                                                   ▼
+                                   ┌───────────────────────────────┐
+                                   │       MLP Classifier           │
+                                   │   512 → 256 → 2 (real/fake)   │
+                                   └───────────────┬───────────────┘
+                                                   │
+                                                   ▼
+                                          REAL  │  FAKE
+                                         (prob) │ (prob)
+```
+
+### Branch Details
+
+| Branch | Input | Backbone | Output Dim | Detects |
+|--------|-------|----------|-----------|---------|
+| EfficientNet-B2 (RGB) | (B, 3, 224, 224) | EfficientNet-B2 | 256 | Local texture, blending boundaries |
+| EfficientNet-B2 (ELA) | (B, 3, 224, 224) | EfficientNet-B2 | 256 | JPEG re-compression artifacts |
+| Swin Transformer-Tiny | (B, 3, 224, 224) | Swin-T | 256 | Global inconsistencies, lighting |
+| SRM-Noise CNN | (B, 30, 224, 224) | Custom ResNet-style | 256 | Forensic noise statistics |
+
+### Fusion: Cross-Branch Attention
+
+Instead of a simple concatenation, the four feature vectors are treated as a sequence and processed by **multi-head self-attention**, allowing each branch to attend to information from the other branches:
+
+```
+[RGB_feat, ELA_feat, Swin_feat, SRM_feat]  →  Attention  →  Weighted Sum  →  MLP
+(B, 4, 256)                                                  (B, 4, 256)     (B, 512)
+```
+
+Learnable `branch_weights` parameters further scale each branch's contribution during training.
 
 ---
 
 ## Project Structure
 
 ```
-safegradual/
+safeguard_ai/
+├── configs/
+│   └── config.yaml                  # All hyperparameters & paths
 │
-├── ai/                                  # AI: Deep Learning Models and Training
-│   ├── data/                            # Data for training and processing
-│   │   ├── raw/                         # Raw, unprocessed data
-│   │   ├── processed/                   # Preprocessed data (resized, normalized)
-│   │   ├── augmented/                   # Augmented data (rotated, flipped)
-│   │   └── split/                       # Train, validation, test splits
-│   ├── models/                          # Trained AI models
-│   │   └── model.pth                    # Trained deep learning model weights
-│   ├── logs/                            # Training and evaluation logs
-│   ├── src/                             # AI source code
-│   │   ├── preprocessing.py             # Data preprocessing functions
-│   │   ├── model.py                     # Model architecture definition
-│   │   ├── trainer.py                   # Training loop implementation
-│   │   ├── evaluator.py                 # Model evaluation metrics
-│   │   └── utils.py                     # Helper functions
-│   ├── notebooks/                       # Jupyter notebooks for experiments
-│   ├── requirements.txt                 # AI-specific dependencies
-│   └── config/                          # Configuration files
-│       ├── config.yaml                  # Training hyperparameters
-│       └── model_config.yaml            # Model architecture configurations
+├── data/
+│   ├── raw/                         # Original unprocessed datasets
+│   │   ├── celeb_df/
+│   │   ├── faceforensics/
+│   │   ├── dfdc/
+│   │   ├── ps_battles/
+│   │   └── genimage/
+│   ├── processed/                   # After preprocessing (face-crop, resize)
+│   │   ├── train/
+│   │   │   ├── real/
+│   │   │   └── fake/
+│   │   ├── val/
+│   │   │   ├── real/
+│   │   │   └── fake/
+│   │   └── test/
+│   │       ├── real/
+│   │       └── fake/
+│   └── splits/                      # CSV index files
+│       ├── train.csv
+│       ├── val.csv
+│       └── test.csv
 │
-├── fastapi/                             # FastAPI: Image Authentication API
-│   ├── app/                             # FastAPI application code
-│   │   ├── main.py                      # Main FastAPI application
-│   │   ├── predict.py                   # Image prediction logic
-│   │   ├── models.py                    # Model loading and inference
-│   │   └── utils.py                     # Helper functions for image processing
-│   ├── requirements.txt                 # FastAPI dependencies
-│   ├── Dockerfile                       # Docker container configuration
-│   └── config/                          # FastAPI configuration
-│       └── config.yaml                  # API settings and model path
+├── src/
+│   ├── __init__.py
+│   ├── data/
+│   │   ├── __init__.py
+│   │   ├── dataset.py               # DeepfakeDataset — multi-branch loader
+│   │   ├── preprocessing.py         # ELA generation, SRM extraction, face crop
+│   │   └── augmentation.py          # Albumentations pipeline (synced RGB+ELA)
+│   │
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── efficientnet_branch.py   # EfficientNet-B2 for RGB & ELA branches
+│   │   ├── swin_branch.py           # Swin Transformer-Tiny branch
+│   │   ├── srm_branch.py            # SRM-Noise CNN branch
+│   │   └── safeguard_model.py       # Main fusion model
+│   │
+│   ├── training/
+│   │   ├── __init__.py
+│   │   ├── trainer.py               # Full training loop (AMP, MixUp, EarlyStopping)
+│   │   ├── losses.py                # FocalLoss, LabelSmoothing, CombinedLoss
+│   │   └── metrics.py               # AUC-ROC, F1, Precision, Recall, AP
+│   │
+│   └── utils/
+│       ├── __init__.py
+│       ├── logger.py                # Color console logger + JSON file logger + EpochLogger
+│       ├── checkpoint.py            # Top-k checkpoint manager
+│       └── ela.py                   # Error Level Analysis implementation
 │
-└── README.md                            # Project documentation
+├── scripts/
+│   ├── prepare_data.py              # Scan raw datasets → train/val/test CSVs
+│   ├── train.py                     # Training entry point
+│   ├── evaluate.py                  # Full evaluation on test set
+│   └── inference.py                 # Single image or batch inference
+│
+├── logs/
+│   ├── training/                    # JSON epoch logs + JSONL event logs
+│   │   ├── epochs_YYYYMMDD_HHMMSS.json
+│   │   └── run_YYYYMMDD_HHMMSS.jsonl
+│   └── inference/
+│
+├── checkpoints/                     # Saved model weights (.pt)
+│   ├── best_model.pt
+│   ├── epoch_025_auc_roc_0.9512.pt
+│   └── checkpoint_history.json
+│
+├── requirements.txt
+└── README.md
 ```
 
 ---
 
 ## AI Module Documentation
 
-The `ai/` module handles all deep learning operations including data preparation, model training, and evaluation.
+### `src/data/` — Data Pipeline
 
-### Directory Descriptions
+#### `dataset.py` — `DeepfakeDataset`
 
-#### `data/` - Data Management
+The main PyTorch Dataset class. Each `__getitem__` call returns a dict of three tensors for the three different input types:
 
-- **raw/**: Stores original, unprocessed images in their native format
-- **processed/**: Contains preprocessed images (resized, normalized, standardized)
-- **augmented/**: Contains artificially augmented data (rotations, flips, brightness adjustments)
-- **split/**: Organized train/validation/test sets ready for model training
-
-#### `models/` - Model Storage
-
-- **model.pth**: PyTorch checkpoint file containing:
-  - Learned model weights
-  - Architecture parameters
-  - Training metadata
-
-#### `src/` - Source Code
-
-**preprocessing.py**
-```
-Responsibilities:
-- Image resizing to standard dimensions
-- Pixel value normalization
-- Data format conversion
-- Batch processing utilities
+```python
+{
+    "rgb":   torch.Tensor,   # (3, 224, 224)  — normalized RGB image
+    "ela":   torch.Tensor,   # (3, 224, 224)  — ELA image
+    "srm":   torch.Tensor,   # (30, 224, 224) — SRM noise feature maps
+    "label": torch.Tensor,   # scalar long: 0=real, 1=fake
+    "meta":  dict            # path, source dataset, split
+}
 ```
 
-**model.py**
+Key features:
+- Supports all 5 datasets via a unified CSV format
+- `WeightedRandomSampler` for automatic class balancing
+- Lazy ELA computation per sample (no pre-caching needed)
+
+#### `preprocessing.py` — Image Preprocessing
+
+| Function / Class | Description |
+|---|---|
+| `compute_ela(image, quality, scale)` | Re-encodes image as JPEG and computes pixel-level difference |
+| `extract_srm_noise(image)` | Applies 30 SRM filter kernels, returns `(30, H, W)` noise maps |
+| `FaceDetector` | OpenCV Haar Cascade face crop with configurable margin |
+| `ImagePreprocessor` | Full pipeline: face crop → ELA → SRM → normalize |
+
+#### `augmentation.py` — Augmentation Pipeline
+
+Built with **Albumentations**. RGB and ELA images receive **identical geometric transforms** using `additional_targets`, ensuring spatial consistency between the two branches.
+
 ```
-Responsibilities:
-- Define model architecture (e.g., EfficientNet-B2)
-- Custom layer implementations
-- Model initialization
-- Architecture flexibility for different use cases
+Train augmentations:
+  HorizontalFlip → Rotate → ShiftScaleRotate
+  → BrightnessContrast → HueSaturation → GaussNoise
+  → ImageCompression → CoarseDropout → Normalize
 ```
 
-**trainer.py**
+---
+
+### `src/models/` — Model Components
+
+#### `efficientnet_branch.py` — EfficientNet-B2 Branch
+
 ```
-Responsibilities:
-- Implement training loops
-- Handle loss calculations
-- Manage backpropagation and optimization
-- Save checkpoints and best models
-- Implement early stopping
+Input  (B, 3, 224, 224)
+  → EfficientNet-B2 backbone (ImageNet pretrained)
+  → Global Average Pool  →  (B, 1408)
+  → Dropout
+  → Linear + LayerNorm + ReLU  →  (B, 256)
 ```
 
-**evaluator.py**
-```
-Responsibilities:
-- Calculate accuracy metrics
-- Compute precision, recall, F1-score
-- Generate confusion matrices
-- Analyze model performance
-- Export evaluation reports
-```
+`DualEfficientNetBranch` wraps two independent instances — one for RGB, one for ELA — with separate weights to allow each to specialize.
 
-**utils.py**
+#### `swin_branch.py` — Swin Transformer Branch
+
 ```
-Responsibilities:
-- Logging utilities
-- Model checkpoint management
-- Data loading helpers
-- Visualization functions
+Input  (B, 3, 224, 224)
+  → Swin-T backbone (7×7 window attention, 4 stages)
+  → Global Average Pool  →  (B, 768)
+  → Dropout
+  → Linear + LayerNorm + GELU  →  (B, 256)
 ```
 
-#### `config/` - Configuration Management
+Uses GELU activation (matching transformer convention) rather than ReLU.
 
-- **config.yaml**: Global training parameters
-  - Learning rate
-  - Batch size
-  - Number of epochs
-  - Optimizer settings
-  - Data paths
+#### `srm_branch.py` — SRM-Noise CNN
 
-- **model_config.yaml**: Architecture-specific settings
-  - Model type and variant
-  - Layer configurations
-  - Dropout rates
-  - Activation functions
+A custom lightweight ResNet-style CNN operating on 30-channel SRM feature maps:
+
+```
+Input  (B, 30, 224, 224)
+  → Stem Conv (stride 2)     →  (B, 32, 112, 112)
+  → ResBlock×2 + Downsample  →  (B, 64, 56, 56)
+  → ResBlock×2 + Downsample  →  (B, 128, 28, 28)
+  → ResBlock×2 + Downsample  →  (B, 256, 14, 14)
+  → ResBlock×1
+  → Global Avg Pool + Linear →  (B, 256)
+```
+
+Each `SRMResBlock` includes **Squeeze-and-Excitation (SE)** channel attention.
+
+#### `safeguard_model.py` — Fusion Model
+
+The main model assembling all branches and the fusion module:
+
+```python
+output = model(rgb, ela, srm, return_features=True)
+# output keys:
+#   "logits"           (B, 2)
+#   "probs"            (B, 2)   — softmax
+#   "pred"             (B,)     — argmax
+#   "features"         (B, 512) — pre-classifier fused features
+#   "branch_features"  dict     — per-branch (B, 256) tensors
+```
+
+---
+
+### `src/training/` — Training Components
+
+#### `trainer.py` — `Trainer`
+
+Production training loop with:
+
+| Feature | Details |
+|---|---|
+| **Mixed Precision (AMP)** | `torch.cuda.amp.autocast` + `GradScaler` |
+| **Gradient Accumulation** | Configurable `gradient_accum_steps` |
+| **Gradient Clipping** | `clip_grad_norm_` with configurable max norm |
+| **MixUp** | Applied with 50% probability per batch |
+| **Early Stopping** | Patience-based on val AUC-ROC |
+| **Checkpointing** | Top-k checkpoint saving via `CheckpointManager` |
+| **TensorBoard** | All train/val metrics logged per epoch |
+| **JSON Epoch Log** | Full structured log saved via `EpochLogger` |
+
+#### `losses.py` — Loss Functions
+
+| Class | Description |
+|---|---|
+| `FocalLoss` | `FL = -α(1−p)^γ · log(p)`, with label smoothing |
+| `LabelSmoothingCrossEntropy` | Standard CE with smoothing |
+| `CombinedLoss` | Weighted sum of Focal + CE (default 70/30) |
+
+#### `metrics.py` — `MetricsAccumulator`
+
+Accumulates batch-level predictions across an epoch, then computes full metrics at `compute()`:
+
+```
+Accuracy | AUC-ROC | F1 (binary) | Precision | Recall | Average Precision | Confusion Matrix
+```
+
+---
+
+### `src/utils/` — Utilities
+
+#### `logger.py` — Logging System
+
+Two complementary logging components:
+
+**`get_logger(name, log_dir)`** — Standard Python logger with:
+- Color-coded console output (per log level)
+- JSON Lines (`.jsonl`) file output for machine parsing
+
+**`EpochLogger`** — Structured per-epoch JSON recorder:
+```json
+{
+  "project": "SafeGuard_AI",
+  "run_id": "20250315_143000",
+  "started_at": "...",
+  "config_snapshot": { ... },
+  "epochs": [
+    {
+      "epoch": 1,
+      "timestamp": "...",
+      "duration_sec": 124.5,
+      "train": { "loss": 0.4512, "accuracy": 0.7823, "auc_roc": 0.8401 },
+      "val":   { "loss": 0.3811, "accuracy": 0.8340, "auc_roc": 0.9102 },
+      "lr": 0.0001,
+      "best_metric": "auc_roc",
+      "is_best": true
+    }
+  ]
+}
+```
+
+#### `checkpoint.py` — `CheckpointManager`
+
+- Saves checkpoint with full state: model weights, optimizer, scheduler, epoch, metrics, config
+- Maintains a **top-k** leaderboard — automatically deletes worst checkpoints
+- Saves `best_model.pt` separately whenever a new best is found
+- Persists history to `checkpoint_history.json` for resumable training
+
+#### `ela.py` — Error Level Analysis
+
+```python
+ela_array = compute_ela(image, quality=92, scale=15.0)
+# Regions that were digitally manipulated show higher error values
+# because they have not undergone the full JPEG compression cycle
+```
 
 ---
 
 ## FastAPI Module Documentation
 
-The `fastapi/` module provides a REST API for serving the trained model and handling image authentication requests.
+> **Note**: The FastAPI backend serves the trained `best_model.pt` via a REST API.
 
-### Directory Descriptions
+### Endpoints
 
-#### `app/` - Application Code
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/` | Health check |
+| `GET` | `/health` | Model status & metadata |
+| `POST` | `/predict` | Classify a single uploaded image |
+| `POST` | `/predict/batch` | Classify multiple images |
 
-**main.py**
-```
-Responsibilities:
-- Initialize FastAPI application
-- Define API routes and endpoints
-- Handle HTTP requests
-- Manage request/response lifecycle
-- Error handling and logging
-```
+### Prediction Flow
 
-**predict.py**
 ```
-Responsibilities:
-- Implement prediction logic
-- Process incoming images
-- Coordinate between API and model
-- Format prediction results
-```
-
-**models.py**
-```
-Responsibilities:
-- Load pre-trained model from model.pth
-- Manage model inference
-- Handle batch predictions
-- Cache model for performance
-```
-
-**utils.py**
-```
-Responsibilities:
-- Image format conversion
-- Tensor preparation
-- File upload handling
-- Image preprocessing for inference
-- Data validation
+POST /predict  (multipart/form-data: file)
+       │
+       ▼
+Image Validation (format, size, dimensions)
+       │
+       ▼
+Preprocessing Pipeline
+  Face detection & crop → ELA generation → SRM extraction
+       │
+       ▼
+SafeGuardModel.forward(rgb, ela, srm)
+       │
+       ▼
+Optional TTA (average over N augmented views)
+       │
+       ▼
+JSON Response
 ```
 
-#### `config/` - API Configuration
+### Response Format
 
-**config.yaml**
+```json
+{
+    "prediction": "FAKE",
+    "is_fake": true,
+    "fake_probability": 0.9341,
+    "real_probability": 0.0659,
+    "confidence": 0.9341,
+    "threshold": 0.5,
+    "inference_time_ms": 48.2,
+    "image_path": "upload_20250315_143001.jpg"
+}
 ```
-Example settings:
-- API server port (default: 8000)
-- Model path: /path/to/ai/models/model.pth
-- Upload size limits
-- API logging level
-- CORS settings
+
+### `app/` Directory Structure
+
 ```
-
-#### Dockerfile
-
-Containerization configuration:
-- Base Python image selection
-- Dependency installation
-- Application setup
-- Port exposure
-- Startup command
+fastapi/
+├── app/
+│   ├── main.py          # FastAPI app, route definitions, CORS, error handling
+│   ├── predict.py       # Prediction logic, TTA orchestration
+│   ├── models.py        # Model loading, caching, device management
+│   └── utils.py         # Image validation, format conversion, tensor prep
+├── config/
+│   └── config.yaml      # Port, model path, upload limits, CORS settings
+├── Dockerfile
+└── requirements.txt
+```
 
 ---
 
 ## System Architecture
 
-### Data Flow Diagram
-
-```
-User Request
-    ↓
-FastAPI Endpoint (/predict)
-    ↓
-Image Validation & Preprocessing
-    ↓
-Model Inference (model.pth)
-    ↓
-Post-processing & Confidence Scoring
-    ↓
-JSON Response (Real/Fake Classification)
-```
-
 ### Training Pipeline
 
 ```
-Raw Images (raw/)
-    ↓
-Preprocessing (preprocessing.py)
-    ↓
-Processed Images (processed/)
-    ↓
-Data Augmentation (augmented/)
-    ↓
-Train/Val/Test Split (split/)
-    ↓
-Model Training (trainer.py)
-    ↓
-Trained Model (model.pth)
-    ↓
-Evaluation (evaluator.py)
-    ↓
-Performance Metrics & Reports
+Raw Datasets (celeb_df / faceforensics / dfdc / ps_battles / genimage)
+         │
+         ▼
+prepare_data.py  →  train.csv / val.csv / test.csv
+         │
+         ▼
+DeepfakeDataset  →  (rgb, ela, srm, label) batches
+         │
+         ▼
+SafeGuardModel
+  ├── EfficientNet-B2 (RGB)
+  ├── EfficientNet-B2 (ELA)
+  ├── Swin Transformer-Tiny
+  └── SRM-Noise CNN
+  └─→ Cross-Branch Attention Fusion
+  └─→ MLP Classifier
+         │
+         ▼
+Trainer  (AMP + MixUp + EarlyStopping)
+  ├── FocalLoss
+  ├── MetricsAccumulator  →  AUC / F1 / Precision / Recall
+  ├── EpochLogger         →  logs/training/epochs_*.json
+  └── CheckpointManager   →  checkpoints/best_model.pt
+```
+
+### Inference Pipeline
+
+```
+Input Image
+     │
+     ▼
+SafeGuardInference
+  ├── ImagePreprocessor (face crop → ELA → SRM)
+  ├── SyncedTransform (val transforms)
+  ├── SafeGuardModel.forward()
+  └── Optional TTA (N augmented views → average probs)
+     │
+     ▼
+{ prediction, fake_probability, confidence, inference_time_ms }
 ```
 
 ---
@@ -283,230 +490,289 @@ Performance Metrics & Reports
 
 ### System Requirements
 
-- **Python**: 3.8 or higher
-- **Operating System**: Windows, macOS, or Linux
-- **RAM**: Minimum 8GB (16GB recommended)
-- **GPU**: Optional (CUDA-capable GPU for faster training)
-- **Storage**: Minimum 20GB free space
+- **Python**: 3.9 or higher
+- **OS**: Windows, macOS, or Linux
+- **RAM**: Minimum 16GB (32GB recommended for full datasets)
+- **GPU**: CUDA-capable GPU strongly recommended (RTX 3080 or higher)
+  - VRAM: Minimum 8GB (16GB for batch_size=32 with all branches)
+- **Storage**: Minimum 100GB free (datasets are large)
 
 ### Software Requirements
 
-- Python 3.8+
-- pip (Python package installer)
-- virtualenv or venv (for environment management)
-- Docker (optional, for containerization)
+- Python 3.9+
+- pip
+- CUDA Toolkit 11.8+ (for GPU training)
+- Docker (optional, for deployment)
 
 ---
 
 ## Installation Guide
 
-### Step 1: Check Python Version
+### Step 1: Clone the Repository
 
 ```bash
-python --version
-# or
-python3 --version
+git clone https://github.com/your-org/safeguard-ai.git
+cd safeguard-ai
 ```
 
-Ensure you have Python 3.8 or higher.
-
-### Step 2: Create Virtual Environment
+### Step 2: Create and Activate Virtual Environment
 
 ```bash
-# Windows and macOS
+# Create
 python -m venv venv
 
-# Linux
-python3 -m venv venv
-```
-
-### Step 3: Activate Virtual Environment
-
-**On macOS/Linux:**
-```bash
+# Activate — macOS/Linux
 source venv/bin/activate
-```
 
-**On Windows (PowerShell):**
-```powershell
+# Activate — Windows (PowerShell)
 venv\Scripts\Activate
-```
 
-**On Windows (Command Prompt):**
-```cmd
+# Activate — Windows (CMD)
 venv\Scripts\activate.bat
 ```
 
-Upon successful activation, your prompt will show: `(venv) $`
-
-### Step 4: Install AI Dependencies
+### Step 3: Install Dependencies
 
 ```bash
-cd ai
 pip install -r requirements.txt
-cd ..
 ```
 
-### Step 5: Install FastAPI Dependencies
+For GPU support (CUDA 11.8):
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+```
+
+### Step 4: Verify Installation
+
+```bash
+python -c "import torch; print('PyTorch:', torch.__version__)"
+python -c "import torch; print('CUDA available:', torch.cuda.is_available())"
+python -c "import timm; print('timm:', timm.__version__)"
+python -c "import albumentations; print('albumentations OK')"
+```
+
+### Step 5: Install FastAPI Dependencies (optional)
 
 ```bash
 cd fastapi
 pip install -r requirements.txt
 cd ..
-```
-
-### Step 6: Verify Installation
-
-```bash
-python -c "import torch; print(torch.__version__)"
-python -c "import fastapi; print(fastapi.__version__)"
-```
-
-### Step 7: Exit Virtual Environment (When Done)
-
-```bash
-deactivate
 ```
 
 ---
 
 ## Getting Started
 
-### 1. Prepare Your Data
+### 1. Place Raw Data
 
-Place your raw images in `ai/data/raw/`:
+Organize your raw datasets under `data/raw/`:
 
-```bash
-# Create data directory structure if it doesn't exist
-mkdir -p ai/data/{raw,processed,augmented,split}
+```
+data/raw/
+├── celeb_df/
+│   ├── Celeb-real/        # real face videos/frames
+│   ├── YouTube-real/      # real YouTube frames
+│   └── Celeb-synthesis/   # fake frames
+├── faceforensics/
+│   ├── original_sequences/youtube/c23/frames/
+│   └── manipulated_sequences/
+│       ├── Deepfakes/c23/frames/
+│       ├── Face2Face/c23/frames/
+│       ├── FaceSwap/c23/frames/
+│       └── NeuralTextures/c23/frames/
+├── dfdc/
+│   └── dfdc_train_part_00/frames/{real,fake}/
+├── ps_battles/
+│   ├── original/
+│   └── fake/
+└── genimage/
+    ├── train/{real,fake}/
+    └── val/{real,fake}/
 ```
 
-### 2. Configure Training Parameters
+### 2. Review Configuration
 
-Edit `ai/config/config.yaml`:
+Edit `configs/config.yaml` to match your environment:
 
 ```yaml
-learning_rate: 0.001
-batch_size: 32
-epochs: 50
-validation_split: 0.2
-test_split: 0.1
-image_size: [224, 224]
+training:
+  batch_size: 32          # Reduce to 16 if GPU OOM
+  epochs: 50
+  num_workers: 8          # Set to 0 on Windows if issues arise
+
+model:
+  fusion:
+    method: "attention"   # "attention" or "concat"
 ```
 
-Edit `ai/config/model_config.yaml`:
-
-```yaml
-model_type: "efficientnet_b2"
-pretrained: true
-num_classes: 2
-dropout_rate: 0.5
-```
-
-### 3. Train the Model
+### 3. Prepare Data Splits
 
 ```bash
-cd ai
-python src/trainer.py
+python scripts/prepare_data.py --config configs/config.yaml
+
+# Optional: limit samples per dataset during development
+python scripts/prepare_data.py --config configs/config.yaml --max-per-dataset 5000
 ```
 
-The trained model will be saved to `models/model.pth`.
+This generates `data/splits/train.csv`, `val.csv`, `test.csv`.
 
-### 4: Evaluate the Model
+### 4. Train the Model
 
 ```bash
-python src/evaluator.py
+# Full training
+python scripts/train.py --config configs/config.yaml
+
+# Quick debug run (2 small batches only)
+python scripts/train.py --config configs/config.yaml --debug
+
+# Override config from CLI
+python scripts/train.py --config configs/config.yaml \
+    --batch-size 16 --epochs 30 --lr 5e-5
+
+# Resume from checkpoint
+python scripts/train.py --config configs/config.yaml \
+    --resume checkpoints/epoch_020_auc_roc_0.9234.pt
 ```
 
-Check the evaluation metrics in the generated report.
+Training logs are saved to `logs/training/epochs_YYYYMMDD_HHMMSS.json`.
+
+### 5. Run Inference
+
+```bash
+# Single image
+python scripts/inference.py \
+    --image path/to/image.jpg \
+    --checkpoint checkpoints/best_model.pt \
+    --output result.json
+
+# With Test-Time Augmentation (more accurate)
+python scripts/inference.py \
+    --image path/to/image.jpg \
+    --checkpoint checkpoints/best_model.pt \
+    --tta --output result.json
+
+# Batch inference on a folder
+python scripts/inference.py \
+    --image-dir path/to/images/ \
+    --checkpoint checkpoints/best_model.pt \
+    --output results/batch_results.json
+```
 
 ---
 
 ## Usage Instructions
 
-### Running the FastAPI Server
+### Training from Python
 
-#### Local Development
+```python
+from src.models.safeguard_model import SafeGuardModel
+from src.data.dataset import build_dataloaders
+from src.training.trainer import Trainer
+import yaml
+
+with open("configs/config.yaml") as f:
+    config = yaml.safe_load(f)
+
+loaders = build_dataloaders(
+    train_csv="data/splits/train.csv",
+    val_csv="data/splits/val.csv",
+    batch_size=32,
+)
+
+model = SafeGuardModel(
+    feature_dim=256,
+    hidden_dim=512,
+    fusion="attention",
+    pretrained=True,
+)
+
+trainer = Trainer(model, config["training"], device="cuda")
+trainer.fit(loaders["train"], loaders["val"], epochs=50)
+```
+
+### Inference from Python
+
+```python
+from scripts.inference import SafeGuardInference
+
+engine = SafeGuardInference(
+    checkpoint_path="checkpoints/best_model.pt",
+    device="cuda",
+    threshold=0.5,
+    tta=True,
+)
+
+result = engine.predict_single("path/to/image.jpg")
+print(result["prediction"])       # "REAL" or "FAKE"
+print(result["fake_probability"]) # 0.0 – 1.0
+print(result["confidence"])       # confidence of winning class
+```
+
+### Reading Epoch Logs
+
+```python
+import json
+
+with open("logs/training/epochs_20250315_143000.json") as f:
+    log = json.load(f)
+
+for epoch in log["epochs"]:
+    print(
+        f"Epoch {epoch['epoch']:03d} | "
+        f"val_auc={epoch['val']['auc_roc']:.4f} | "
+        f"val_f1={epoch['val']['f1']:.4f} | "
+        f"best={epoch['is_best']}"
+    )
+```
+
+### Running the FastAPI Server
 
 ```bash
 cd fastapi
-python -m uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-The API will be available at `http://localhost:8000`
+API docs available at `http://localhost:8000/docs`
 
-#### API Documentation
-
-Interactive API documentation is available at:
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
-
-### Making Predictions
-
-#### Using cURL
+#### Making a Prediction via API
 
 ```bash
 curl -X POST "http://localhost:8000/predict" \
   -F "file=@/path/to/image.jpg"
 ```
 
-#### Using Python Requests
-
 ```python
 import requests
 
-with open('image.jpg', 'rb') as f:
-    files = {'file': f}
-    response = requests.post('http://localhost:8000/predict', files=files)
-    print(response.json())
+with open("image.jpg", "rb") as f:
+    response = requests.post(
+        "http://localhost:8000/predict",
+        files={"file": f}
+    )
+print(response.json())
 ```
-
-#### Expected Response
-
-```json
-{
-    "prediction": "Real",
-    "confidence": 0.95,
-    "timestamp": "2024-01-15T10:30:00Z"
-}
-```
-
-### Using Jupyter Notebooks
-
-```bash
-cd ai
-jupyter notebook
-```
-
-Open `notebooks/` to explore experiments and data analysis.
 
 ---
 
 ## Deployment
 
-### Docker Deployment
-
-#### Build Docker Image
+### Docker
 
 ```bash
+# Build
 cd fastapi
-docker build -t safeguardual-api:latest .
-```
+docker build -t safeguard-ai:latest .
 
-#### Run Docker Container
-
-```bash
+# Run (mount model checkpoint)
 docker run -p 8000:8000 \
-  -v /path/to/models:/app/models \
-  safeguardual-api:latest
+  -v $(pwd)/checkpoints:/app/checkpoints \
+  safeguard-ai:latest
 ```
 
-#### Docker Compose (Optional)
-
-Create `docker-compose.yml`:
+#### Docker Compose
 
 ```yaml
-version: '3.8'
+version: '3.9'
 
 services:
   api:
@@ -514,169 +780,93 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./ai/models:/app/models
+      - ./checkpoints:/app/checkpoints
     environment:
-      - MODEL_PATH=/app/models/model.pth
+      - MODEL_PATH=/app/checkpoints/best_model.pt
+      - DEVICE=cpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
 ```
 
-Run with:
 ```bash
 docker-compose up -d
 ```
 
 ### Cloud Deployment
 
-#### AWS EC2
-
-1. Launch an EC2 instance with Ubuntu 20.04 LTS
-2. Install Docker and Docker Compose
-3. Clone the repository
-4. Build and run the Docker container
-5. Configure security groups to allow port 8000
-
-#### Google Cloud Platform
-
-1. Create a Cloud Run service
-2. Deploy the Docker image
-3. Set environment variables for model path
-4. Configure authentication as needed
-
-#### Azure
-
-1. Create a Container Instance
-2. Push Docker image to Azure Container Registry
-3. Deploy the container
-4. Configure networking and storage
-
----
-
-## Virtual Environment Management
-
-### Save Current Dependencies
-
-```bash
-pip freeze > requirements.txt
-```
-
-### Recreate Environment from Requirements
-
-```bash
-pip install -r requirements.txt
-```
-
-### Update a Specific Package
-
-```bash
-pip install --upgrade package_name
-```
-
-### List Installed Packages
-
-```bash
-pip list
-```
+| Platform | Recommended Service | Notes |
+|---|---|---|
+| AWS | EC2 (g4dn.xlarge) or SageMaker | Use GPU instance for production |
+| GCP | Cloud Run or Vertex AI | Cloud Run for stateless inference |
+| Azure | Container Instances | Mount model from Azure Blob Storage |
 
 ---
 
 ## Troubleshooting
 
-### Common Issues
-
-**Issue**: `ModuleNotFoundError: No module named 'torch'`
-```bash
-# Solution: Install PyTorch
-pip install torch torchvision
-```
-
-**Issue**: `CUDA out of memory`
-```bash
-# Solution: Reduce batch size in config.yaml
-# or use CPU: export CUDA_VISIBLE_DEVICES=""
-```
-
-**Issue**: Model file not found
-```bash
-# Solution: Ensure model.pth exists in ai/models/
-# or train the model first
-```
-
-**Issue**: Port 8000 already in use
-```bash
-# Solution: Use a different port
-python -m uvicorn app.main:app --port 8001
-```
+| Issue | Solution |
+|---|---|
+| `ModuleNotFoundError: No module named 'timm'` | `pip install timm` |
+| `CUDA out of memory` | Reduce `batch_size` in `config.yaml`, or set `--batch-size 8` |
+| `No faces found` warnings | Set `face_detection: false` in config if images are already cropped |
+| `train.csv not found` | Run `python scripts/prepare_data.py` first |
+| `Port 8000 already in use` | `uvicorn app.main:app --port 8001` |
+| Slow data loading | Increase `num_workers` (Linux/macOS); set to `0` on Windows |
+| `albumentations.CoarseDropout` error | Upgrade: `pip install --upgrade albumentations` |
 
 ---
 
 ## Project Maintenance
 
-### Regular Tasks
+```bash
+# Update all dependencies
+pip install --upgrade -r requirements.txt
 
-- **Update Dependencies**: `pip install --upgrade -r requirements.txt`
-- **Clean Cache**: `find . -type d -name __pycache__ -exec rm -rf {} +`
-- **Backup Model**: Maintain backups of `model.pth` before retraining
-- **Monitor Logs**: Regularly check logs in `ai/logs/`
+# Clean Python cache
+find . -type d -name __pycache__ -exec rm -rf {} +
+
+# Format code
+pip install black && black src/ scripts/
+
+# Lint
+pip install flake8 && flake8 src/ scripts/ --max-line-length 100
+
+# Run tests
+pytest tests/ -v
+```
 
 ---
 
 ## Contributing
 
-### Contributing Guidelines
-
-1. Create a new branch for your feature
-2. Follow PEP 8 code style guidelines
-3. Add tests for new functionality
-4. Submit a pull request with detailed description
-5. Ensure all tests pass before merging
-
-### Code Style
-
-```bash
-# Format code with Black
-pip install black
-black ai/ fastapi/
-
-# Lint code with Flake8
-pip install flake8
-flake8 ai/ fastapi/
-```
+1. Fork the repository and create a feature branch
+2. Follow PEP 8 style (`black` formatter enforced)
+3. Add or update tests for new functionality
+4. Ensure all tests pass: `pytest tests/ -v`
+5. Submit a pull request with a clear description
 
 ---
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
-
----
-
-## Contact & Support
-
-For issues, questions, or contributions:
-- Open an issue on GitHub
-- Contact the development team
-- Check documentation at project repository
-
----
-
-## Changelog
-
-### Version 1.0.0
-- Initial project setup
-- AI training pipeline implementation
-- FastAPI backend development
-- Docker containerization
-- Comprehensive documentation
+This project is licensed under the MIT License — see the `LICENSE` file for details.
 
 ---
 
 ## Acknowledgments
 
-- EfficientNet architecture by Google Brain
-- PyTorch framework
-- FastAPI framework
-- Community contributors
+- [EfficientNet](https://arxiv.org/abs/1905.11946) — Tan & Le, Google Brain
+- [Swin Transformer](https://arxiv.org/abs/2103.14030) — Liu et al., Microsoft Research
+- [SRM Filters](https://ieeexplore.ieee.org/document/6197267) — Fridrich & Kodovsky
+- [Focal Loss](https://arxiv.org/abs/1708.02002) — Lin et al., Facebook AI
+- [timm](https://github.com/huggingface/pytorch-image-models) — Ross Wightman
+- [Albumentations](https://albumentations.ai/) — Buslaev et al.
 
 ---
 
-**Last Updated**: February 2026  
-**Status**: Active Development
+**Version**: 1.0.0 | **Status**: Active Development | **Last Updated**: March 2026
